@@ -488,6 +488,7 @@ class InboxNotifier:
         reader_factory: Callable[[OwaSession], InboxReader] = lambda s: InboxReader(OwaClient(s)),
         publisher: Callable[..., dict[str, Any]] = exocortex.publish_external_notification,
         registrar: Callable[[], Any] = lambda: exocortex.register_external_notification_source(TOOL_NAME, SOURCE),
+        daemon_id: Callable[[], str | None] = lambda: _daemon_pid(),
         clock: Callable[[], float] = time.time,
         session_mtime: Callable[[], float | None] = _session_mtime,
         log: Callable[[str], None] = lambda message: None,
@@ -498,6 +499,7 @@ class InboxNotifier:
         self.reader_factory = reader_factory
         self.publisher = publisher
         self.registrar = registrar
+        self.daemon_id = daemon_id
         self.clock = clock
         self.session_mtime = session_mtime
         self.log = log
@@ -505,6 +507,7 @@ class InboxNotifier:
         self.error_delay = self.poll_seconds
         self.next_attempt_at = 0.0
         self.registered_at: float | None = None
+        self.registered_daemon: str | None = None
         self.auth_streak = 0
         self.warned: set[str] = set()
 
@@ -516,8 +519,11 @@ class InboxNotifier:
     # Publishing ----------------------------------------------------------
 
     def _ensure_registered(self) -> None:
+        # exocortexd forgets live sources when it restarts: a new daemon pid
+        # re-registers at once instead of waiting out REGISTER_INTERVAL.
         now = self.clock()
-        if self.registered_at is not None and now - self.registered_at < REGISTER_INTERVAL:
+        daemon = self.daemon_id()
+        if self.registered_at is not None and now - self.registered_at < REGISTER_INTERVAL and daemon == self.registered_daemon:
             return
         try:
             self.registrar()
@@ -526,6 +532,7 @@ class InboxNotifier:
             self.registered_at = None
             return
         self.registered_at = now
+        self.registered_daemon = daemon
 
     def _publish(self, event: dict[str, Any]) -> bool:
         try:
@@ -733,6 +740,14 @@ def _lock_owner() -> int | None:
     except OSError:
         return None
     return None
+
+
+def _daemon_pid() -> str | None:
+    """exocortexd's pid from the file beside its socket; None when unreadable."""
+    try:
+        return (exocortex.socket_path().parent / "exocortexd.pid").read_text().strip() or None
+    except OSError:
+        return None
 
 
 def run(poll_seconds: int) -> int:

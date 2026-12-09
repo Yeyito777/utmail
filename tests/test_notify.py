@@ -114,6 +114,11 @@ class NotifierHarness(unittest.TestCase):
         self.mtime = [1.0]
         self.session_error: Exception | None = None
         self.logs: list[str] = []
+        self.registrations = 0
+        self.daemon = ["100"]
+
+    def registrar(self):
+        self.registrations += 1
 
     def loader(self):
         if self.session_error:
@@ -127,7 +132,8 @@ class NotifierHarness(unittest.TestCase):
             session_loader=self.loader,
             reader_factory=lambda _s: self.reader,
             publisher=self.publisher,
-            registrar=lambda: None,
+            registrar=self.registrar,
+            daemon_id=lambda: self.daemon[0],
             clock=self.clock,
             session_mtime=lambda: self.mtime[0],
             log=self.logs.append,
@@ -136,6 +142,20 @@ class NotifierHarness(unittest.TestCase):
 
     def message_events(self):
         return [c for c in self.publisher.calls if c["data"]["kind"] == "message"]
+
+
+class RegistrationTests(NotifierHarness):
+    def test_daemon_restart_reregisters_before_the_interval(self):
+        n = self.notifier()
+        n.step()
+        self.assertEqual(self.registrations, 1)
+        self.clock.now += 60
+        n.step()
+        self.assertEqual(self.registrations, 1)
+        self.daemon[0] = "200"
+        self.clock.now += 60
+        n.step()
+        self.assertEqual(self.registrations, 2)
 
 
 class CursorAndDedupeTests(NotifierHarness):
