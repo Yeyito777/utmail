@@ -8,13 +8,16 @@ from typing import Any
 
 from . import __version__
 from .attachments import Attachments
+from .browser_outbound import inspect_compose
 from .client import OwaClient
+from .diagnostics import diagnose
 from .errors import SessionRejectedError, UsageError, UtmailError
 from .mail import Mailbox, parse_duration
+from .outbound import OutboundClient, Outbox, message
 from .renewal import load_or_refresh_session
+from .selftest import SelfTestClient, SelfTestOutbox
 from .session import DEFAULT_MAILBOX, OwaSession, delete_session, save_session
 from .vimbrowser import VimbrowserAuthenticator, VimbrowserImporter
-
 
 SCHEMA_VERSION = 1
 
@@ -185,6 +188,14 @@ def command_status(args: argparse.Namespace) -> None:
         print(f"  Expires: {result['expiresAt']}")
 
 
+def command_browser_inspect(args: argparse.Namespace) -> None:
+    emit_json(inspect_compose(args.tab))
+
+
+def command_diagnose(args: argparse.Namespace) -> None:
+    emit_json(diagnose(tab_id=args.tab))
+
+
 def command_whoami(args: argparse.Namespace) -> None:
     _, mailbox, _ = _mailbox()
     result = mailbox.whoami()
@@ -275,6 +286,50 @@ def command_download(args: argparse.Namespace) -> None:
         print(f"Downloaded privately: {result['path']} ({result['bytes']} bytes)")
 
 
+def command_self_test(args: argparse.Namespace) -> None:
+    if args.action in ("prepare", "send", "discard") and (not args.owner_authorized or not args.no_concurrent_editing):
+        raise UsageError("live self-test mutation requires --owner-authorized --no-concurrent-editing")
+    if args.action == "send" and not args.confirmation:
+        raise UsageError("self-test send requires the exact prior approval confirmation")
+    client = SelfTestClient(load_or_refresh_session(), operation=args.operation_id, role=args.role)
+    box = SelfTestOutbox(client)
+    if args.action == "send":
+        result = box.send(args.operation_id, args.confirmation)
+    else:
+        result = getattr(box, args.action)(args.operation_id)
+    emit_json(result)
+    if result.get("state") in ("draft_pending", "send_pending", "discard_pending"):
+        raise SystemExit(8)
+
+
+def command_outbound(args: argparse.Namespace) -> None:
+    review = None
+    if args.command == "draft":
+        body = sys.stdin.buffer.read(24001)
+        try:
+            text = body.decode("utf-8")
+        except UnicodeError:
+            raise UsageError("draft body must be UTF-8") from None
+        review = message(args.sender, args.to, args.cc, args.bcc, args.subject, text)
+    # No login prompts: the existing renewal path uses interactive=False.
+    outbox = Outbox(OutboundClient(load_or_refresh_session()))
+    if args.command == "draft":
+        result = outbox.draft(args.operation_id, review)
+    elif args.command == "inspect":
+        result = outbox.inspect(args.operation_id)
+    elif args.command == "approve":
+        result = outbox.approve(args.operation_id, args.review_hash, args.expires_in,
+                                no_concurrent_editing=args.no_concurrent_editing)
+    elif args.command == "send":
+        result = outbox.send(args.operation_id, args.confirmation)
+    else:
+        result = outbox.verify(args.operation_id)
+    # Outbound output is always full, untruncated JSON, including exact review body.
+    emit_json(result)
+    if result.get("state") in ("draft_pending", "send_pending"):
+        raise SystemExit(8)
+
+
 def add_json(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
 
@@ -282,7 +337,7 @@ def add_json(parser: argparse.ArgumentParser) -> None:
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="utmail",
-        description="Unofficial read-only UTmail CLI using a private Outlook Web user session.",
+        description="UTmail: read-only scans and explicit draft/inspect/approve/send/verify operations.",
     )
     root.add_argument("--version", action="version", version=f"utmail {__version__}")
     commands = root.add_subparsers(dest="command", required=True)
@@ -310,6 +365,14 @@ def parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="validate the saved session and account")
     add_json(status)
     status.set_defaults(func=command_status)
+    diagnostics = commands.add_parser("diagnose", help="separate local auth expiry from IPC health; no login/renewal")
+    diagnostics.add_argument("--tab", type=int, help="exact tab ID: summarize independent daemon/UI-queue diagnostics without URLs or page content")
+    add_json(diagnostics)
+    diagnostics.set_defaults(func=command_diagnose)
+    browser_inspect = commands.add_parser("browser-inspect", help="read-only exact compose DOM inspection; browser sending remains blocked")
+    browser_inspect.add_argument("--tab", type=int, required=True)
+    add_json(browser_inspect)
+    browser_inspect.set_defaults(func=command_browser_inspect)
     whoami = commands.add_parser("whoami", help="show the authenticated mailbox account")
     add_json(whoami)
     whoami.set_defaults(func=command_whoami)
@@ -353,6 +416,47 @@ def parser() -> argparse.ArgumentParser:
     download.add_argument("--force", action="store_true")
     add_json(download)
     download.set_defaults(func=command_download)
+
+    self_test = commands.add_parser("self-test", help="strict owner-authorized one-self-email validation campaign; no arbitrary recipients or payload")
+    self_test.add_argument("action", choices=("prepare", "inspect", "send", "verify", "discard", "evidence"))
+    self_test.add_argument("--operation-id", required=True)
+    self_test.add_argument("--role", choices=("sacrificial", "delivery"), required=True)
+    self_test.add_argument("--owner-authorized", action="store_true")
+    self_test.add_argument("--no-concurrent-editing", action="store_true")
+    self_test.add_argument("--confirmation")
+    add_json(self_test)
+    self_test.set_defaults(func=command_self_test)
+
+    for name in ("draft", "inspect", "approve", "send", "verify"):
+        outbound = commands.add_parser(name, help={
+            "draft": "create ONE remote draft; exact UTF-8 body on stdin; never retries",
+            "inspect": "review exact remote sender, To/Cc/Bcc, subject and body",
+            "approve": "explicitly authorize one reviewed message for at most 300 seconds",
+            "send": "send exact approved draft once, then verify Sent; pending exits 8",
+            "verify": "read-only reconciliation of one durable operation; never resends",
+        }[name])
+        if name == "send":
+            outbound.description = ("Live REST send route validated. Requires exact expiring approval and "
+                                    "no concurrent editing. If-Match is not an atomicity guarantee. "
+                                    "One send attempt only; unresolved Sent state exits 8; verify, never resend.")
+        outbound.add_argument("--operation-id", required=True, help="caller-owned canonical UUID; retain forever")
+        if name == "draft":
+            outbound.add_argument("--sender", required=True)
+            outbound.add_argument("--to", action="append", required=True)
+            outbound.add_argument("--cc", action="append", default=[])
+            outbound.add_argument("--bcc", action="append", default=[])
+            outbound.add_argument("--subject", required=True)
+        if name == "approve":
+            outbound.add_argument("--review-hash", required=True)
+            outbound.add_argument("--approve-send", action="store_true", required=True,
+                                  help="assert explicit owner approval of this exact inspected message")
+            outbound.add_argument("--expires-in", type=int, default=120)
+            outbound.add_argument("--no-concurrent-editing", action="store_true", required=True,
+                                  help="assert nobody will edit/send this draft concurrently in Outlook or another client")
+        if name == "send":
+            outbound.add_argument("--confirmation", required=True)
+        add_json(outbound)
+        outbound.set_defaults(func=command_outbound)
     return root
 
 

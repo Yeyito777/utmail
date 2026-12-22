@@ -120,7 +120,17 @@ def load_or_refresh_session(
                 raise SessionRequiredError(
                     "the imported OWA token expired; run `utmail login --persistent` for automatic renewal"
                 )
-            authenticator = browser_authenticator or VimbrowserAuthenticator()
+            # Renew in the context that actually issued this session, including
+            # an explicitly selected recovery context. Legacy sessions without
+            # a named source retain the configured default. The authenticator
+            # validates the context name before contacting the browser.
+            context_prefix = "vimbrowser-context:"
+            saved_context = (
+                session.source[len(context_prefix):]
+                if session.source.startswith(context_prefix)
+                else None
+            )
+            authenticator = browser_authenticator or VimbrowserAuthenticator(context=saved_context)
             try:
                 renewed = authenticator.acquire(mailbox=session.mailbox, interactive=False)
             except SessionRequiredError as error:

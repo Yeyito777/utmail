@@ -1,7 +1,7 @@
 [project]
 name = "utmail-helper"
-version = "0.4.0"
-description = "Unofficial read-only OWA CLI with renewable authentication delegated to vimbrowser"
+version = "0.6.0"
+description = "OWA CLI with read-only scans, bounded approved outbound operations, and renewable vimbrowser authentication"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Aurelio Linero Barcenas" }]

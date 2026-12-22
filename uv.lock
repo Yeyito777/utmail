@@ -120,7 +120,7 @@ wheels = [
 
 [[package]]
 name = "utmail-helper"
-version = "0.4.0"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "requests" },

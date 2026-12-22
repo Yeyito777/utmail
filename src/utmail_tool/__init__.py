@@ -1,3 +1,3 @@
-"""Read-only University of Toronto mailbox helper."""
+"""UTmail: read-only scans and an explicitly approved, gated outbound lane."""
 
-__version__ = "0.4.0"
+__version__ = "0.6.0"

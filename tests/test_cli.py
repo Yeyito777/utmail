@@ -30,7 +30,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("--help").returncode, 0)
         version = self.run_cli("--version")
         self.assertEqual(version.returncode, 0)
-        self.assertIn("0.4.0", version.stdout)
+        self.assertIn("0.6.0", version.stdout)
 
     def test_persistent_login_requires_explicit_mailbox_without_environment_default(self):
         with tempfile.TemporaryDirectory() as directory:

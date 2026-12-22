@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
+from unittest.mock import patch
 
 from helpers import token
 from utmail_tool.renewal import load_or_refresh_session, refresh_direct
@@ -45,6 +46,27 @@ class FakeBrowserAuthenticator:
 
 
 class RenewalTests(unittest.TestCase):
+    def test_browser_renewal_preserves_named_source_context(self):
+        for source, expected in [
+            ("vimbrowser-context:utmail-recovery-test", "utmail-recovery-test"),
+            ("vimbrowser-context", None),
+        ]:
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path, lock = root / "session.json", root / "session.lock"
+                old = self.persistent_session(expired_access=True, expired_refresh=True)
+                old = OwaSession.from_dict({**old.__dict__, "source": source})
+                save_session(old, path=path, lock=lock)
+                fresh = self.persistent_session()
+                with patch("utmail_tool.renewal.VimbrowserAuthenticator") as factory:
+                    factory.return_value.acquire.return_value = fresh
+                    result = load_or_refresh_session(path=path, lock=lock)
+                factory.assert_called_once_with(context=expected)
+                factory.return_value.acquire.assert_called_once_with(
+                    mailbox=old.mailbox, interactive=False
+                )
+                self.assertEqual(result.access_token, fresh.access_token)
+
     def persistent_session(self, *, expired_access: bool = False, expired_refresh: bool = False):
         access = token(expires=int(time.time()) - 1 if expired_access else None)
         # Construct from a current token first because imported expired access is rejected.
