@@ -103,6 +103,15 @@ class AssistantTests(unittest.TestCase):
         with self.assertRaisesRegex(SessionRequiredError, "did not accept"):
             helper.step(7)  # a fresh form after the submit means it was rejected
 
+    def test_microsoft_verify_page_picks_utormfa_once(self) -> None:
+        # Dec 22: Microsoft stopped at "Verify your identity" before Duo.
+        runner = FakeRunner(url="https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?x=1")
+        helper = self.assistant(runner)
+        helper.step(7)
+        helper.step(7)
+        self.assertEqual(sum("UTORMFA" in s for s in runner.scripts), 1)
+        self.assertFalse(helper.submitted or helper.approved)
+
     def test_duo_code_on_our_device_is_approved_once_with_code_on_stdin(self) -> None:
         runner = FakeRunner(url=DUO, pages=[
             {"ok": True, "codes": []},
@@ -150,9 +159,10 @@ class AssistantTests(unittest.TestCase):
             self.assistant(ambiguous).step(7)
 
     def test_other_hosts_are_ignored(self) -> None:
-        runner = FakeRunner(url="https://login.microsoftonline.com/common/oauth2")
-        self.assistant(runner).step(7)
-        self.assertEqual(runner.scripts, [])
+        for url in ("https://outlook.cloud.microsoft/mail/", "https://login.microsoftonline.com.evil.test/x"):
+            runner = FakeRunner(url=url)
+            self.assistant(runner).step(7)
+            self.assertEqual(runner.scripts, [], url)
 
 
 class AttemptTests(unittest.TestCase):

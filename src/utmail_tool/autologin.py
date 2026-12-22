@@ -33,6 +33,7 @@ from .storage import atomic_write_json, read_private_json
 TOOL = "utmail"
 DISABLE_ENV = "UTMAIL_AUTOLOGIN"
 WEBLOGIN_HOST = "idpz.utorauth.utoronto.ca"
+MICROSOFT_HOST = "login.microsoftonline.com"
 DUO_HOST_RE = re.compile(r"^api-[0-9a-f]{8}\.duosecurity\.com$")
 DUO_DEVICE = "Exocortex local"
 LOGIN_TIMEOUT_SECONDS = 150.0
@@ -69,6 +70,19 @@ WEBLOGIN_FILL_JS = r"""
   set(u, __UTORID__); set(p, __PASSWORD__);
   document.documentElement.setAttribute('data-exo-submitted', '');
   setTimeout(() => b.click(), 50);
+  return JSON.stringify({ok: true});
+})()
+""".strip()
+
+# Microsoft sometimes asks how to verify before handing over to Duo; the only
+# choice there is "Approve with UTORMFA".
+MICROSOFT_MFA_JS = r"""
+(() => {
+  if (location.origin !== 'https://login.microsoftonline.com') return JSON.stringify({ok: false});
+  const found = [...document.querySelectorAll('[role=button]')].filter(el =>
+    el.getClientRects().length > 0 && /^Approve with UTORMFA\b/.test((el.innerText || '').trim()));
+  if (found.length !== 1) return JSON.stringify({ok: false});
+  found[0].click();
   return JSON.stringify({ok: true});
 })()
 """.strip()
@@ -189,6 +203,7 @@ class Assistant:
         self.approved = False
         self.trusted = False
         self.switch_stage = 0
+        self.mfa_chosen = False
 
     def _browser(self, *arguments: str, stdin: str | None = None) -> dict[str, Any]:
         try:
@@ -256,6 +271,10 @@ class Assistant:
                 "__PASSWORD__", json.dumps(self.password)
             )
             self._js(tab_id, script)
+            return
+        if host == MICROSOFT_HOST:
+            if not self.mfa_chosen:
+                self.mfa_chosen = self._js(tab_id, MICROSOFT_MFA_JS).get("ok") is True
             return
         if not DUO_HOST_RE.fullmatch(host):
             return
