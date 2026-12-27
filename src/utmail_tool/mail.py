@@ -45,7 +45,10 @@ def parse_duration(value: str) -> timedelta:
     match = re.fullmatch(r"\s*(\d+)\s*([mhdw])\s*", value, re.IGNORECASE)
     if not match:
         raise UsageError("duration must look like 30m, 12h, 2d, or 3w")
-    amount = int(match.group(1))
+    try:
+        amount = int(match.group(1))
+    except ValueError:
+        raise UsageError("duration is too large") from None
     if amount <= 0:
         raise UsageError("duration must be positive")
     unit = match.group(2).lower()
@@ -56,9 +59,21 @@ def parse_duration(value: str) -> timedelta:
         "w": {"weeks": amount},
     }[unit]
     try:
-        return timedelta(**argument)
+        duration = timedelta(**argument)
     except OverflowError:
         raise UsageError("duration is too large") from None
+    # A valid timedelta can still take the cutoff before year one.
+    _threshold(duration)
+    return duration
+
+
+def validate_search_query(query: str) -> str:
+    query = query.strip()
+    if not query:
+        raise UsageError("search query cannot be empty")
+    if len(query) > 500:
+        raise UsageError("search query is too long")
+    return query
 
 
 def _address(value: Any) -> dict[str, str | None] | None:
@@ -336,11 +351,7 @@ class Mailbox:
         since: timedelta | None = None,
         unread: bool = False,
     ) -> list[dict[str, Any]]:
-        query = query.strip()
-        if not query:
-            raise UsageError("search query cannot be empty")
-        if len(query) > 500:
-            raise UsageError("search query is too long")
+        query = validate_search_query(query)
         escaped = query.replace('"', '\\"')
         threshold = _threshold(since) if since is not None else None
         # Outlook search does not reliably compose $search and $filter. Fetch a

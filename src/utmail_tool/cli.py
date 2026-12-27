@@ -12,7 +12,7 @@ from .browser_outbound import inspect_compose
 from .client import OwaClient
 from .diagnostics import diagnose
 from .errors import SessionRejectedError, UsageError, UtmailError
-from .mail import Mailbox, parse_duration
+from .mail import Mailbox, parse_duration, validate_search_query
 from .outbound import OutboundClient, Outbox, message
 from .renewal import load_or_refresh_session
 from .selftest import SelfTestClient, SelfTestOutbox
@@ -58,7 +58,8 @@ def _print_rows(rows: list[dict[str, Any]]) -> None:
         print("No messages found.")
         return
     for row in rows:
-        state = "unread" if row.get("isRead") is False else "read"
+        flag = row.get("isRead")
+        state = "unread" if flag is False else "read" if flag is True else "unknown"
         attachment = " +attachment" if row.get("hasAttachments") else ""
         print(f"{row.get('receivedAt') or '-'}  [{state}{attachment}]")
         print(f"  From:    {_address(row.get('from'))}")
@@ -208,21 +209,24 @@ def command_whoami(args: argparse.Namespace) -> None:
 
 
 def command_inbox(args: argparse.Namespace) -> None:
+    since = parse_duration(args.since) if args.since is not None else None
     _, mailbox, _ = _mailbox()
     rows = mailbox.inbox(
         limit=args.limit,
-        since=parse_duration(args.since) if args.since else None,
+        since=since,
         unread=args.unread,
     )
     emit_json(rows) if args.json else _print_rows(rows)
 
 
 def command_search(args: argparse.Namespace) -> None:
+    query = validate_search_query(args.query)
+    since = parse_duration(args.since) if args.since is not None else None
     _, mailbox, _ = _mailbox()
     rows = mailbox.search(
-        args.query,
+        query,
         limit=args.limit,
-        since=parse_duration(args.since) if args.since else None,
+        since=since,
         unread=args.unread,
     )
     emit_json(rows) if args.json else _print_rows(rows)
@@ -334,8 +338,20 @@ def add_json(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="emit stable JSON")
 
 
-def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(
+class _JsonReadParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # Keep argparse's option name and reason, never raw query text or IDs.
+        if message.startswith("argument "):
+            message = ":".join(message.split(":", 2)[:2])
+        elif not message.startswith("the following arguments are required:"):
+            message = "invalid arguments"
+        emit_error(UsageError(f"{message}. See {self.prog} --help"), as_json=True)
+        self.exit(2)
+
+
+def parser(*, json_read_errors: bool = False) -> argparse.ArgumentParser:
+    parser_type = _JsonReadParser if json_read_errors else argparse.ArgumentParser
+    root = parser_type(
         prog="utmail",
         description="UTmail: read-only scans and explicit draft/inspect/approve/send/verify operations.",
     )
@@ -380,14 +396,14 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("notify", help="publish new Inbox mail as Exocortex notifications (see `utmail notify -h`)")
 
     inbox = commands.add_parser("inbox", help="list Inbox message summaries")
-    inbox.add_argument("--limit", "-n", type=int, default=20)
+    inbox.add_argument("--limit", "-n", type=int, default=20, help="maximum messages (1-100, default 20)")
     inbox.add_argument("--since", help="only messages newer than a duration such as 2d")
     inbox.add_argument("--unread", action="store_true")
     add_json(inbox)
     inbox.set_defaults(func=command_inbox)
     search = commands.add_parser("search", help="search mailbox message summaries")
-    search.add_argument("query")
-    search.add_argument("--limit", "-n", type=int, default=20)
+    search.add_argument("query", help="nonempty search text up to 500 characters, quote multiword queries")
+    search.add_argument("--limit", "-n", type=int, default=20, help="maximum matches (1-100, default 20)")
     search.add_argument("--since", help="only matches received within a duration such as 2d")
     search.add_argument("--unread", action="store_true", help="only matches whose read state is unread")
     add_json(search)
@@ -400,7 +416,7 @@ def parser() -> argparse.ArgumentParser:
     show.set_defaults(func=command_show)
     thread = commands.add_parser("thread", help="show an explicit conversation including message bodies")
     thread.add_argument("conversation_id")
-    thread.add_argument("--limit", "-n", type=int, default=100)
+    thread.add_argument("--limit", "-n", type=int, default=100, help="maximum messages (1-100, default 100)")
     thread.add_argument("--links", action="store_true", help="show per-message deduplicated links instead of bodies")
     thread.add_argument("--compact", action="store_true", help="conservatively remove large signature/disclaimer tails")
     add_json(thread)
@@ -465,7 +481,9 @@ def main() -> None:
         from .notify import main as notify_main
 
         raise SystemExit(notify_main(sys.argv[2:]))
-    args = parser().parse_args()
+    read_commands = {"inbox", "search", "thread", "show", "attachments"}
+    json_read = "--json" in sys.argv[2:] and sys.argv[1] in read_commands
+    args = parser(json_read_errors=json_read).parse_args()
     as_json = bool(getattr(args, "json", False))
     try:
         if hasattr(args, "limit") and not 1 <= args.limit <= 100:

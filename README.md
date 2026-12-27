@@ -145,6 +145,10 @@ Inbox and search output omit message bodies. Only explicit `show` and `thread` c
 
 ### Search filter semantics
 
+Quote a multiword query and use 1–500 characters of search text. Search and
+Inbox validate durations before looking up the mailbox. Human-readable
+summaries show `unknown` when Outlook omits a message's read state.
+
 `--since DURATION` accepts a positive integer followed by `m`, `h`, `d`, or `w` (for example, `30m` or `2w`). It includes a result when its `ReceivedDateTime` is at or after the UTC instant calculated when the command starts. A result with a missing or invalid received timestamp does not pass `--since`. `--unread` includes only results whose Outlook `IsRead` value is exactly false. The two filters compose with AND.
 
 Outlook does not reliably combine its mailbox `$search` operation with OData filters, so filtered search is deliberately bounded and deterministic: `utmail` asks Outlook for at most the first 100 candidates in Outlook's search ordering, applies `--since` and `--unread` locally without fetching message bodies, preserves candidate order, then emits at most `--limit` matches. An unfiltered search retains the existing behavior of requesting only `--limit` candidates. This fixed candidate window may return fewer than `--limit` matches even if matching mail exists later in the mailbox search results; it never causes an unbounded scan.
@@ -212,6 +216,8 @@ Releases before 0.4 used `~/.local/state/utmail/browser-profile/`. That legacy P
 ## JSON and exit codes
 
 Successful JSON has `schemaVersion: 1` and a `data` value. Errors use the same schema with an `error` object. Neither contains credentials.
+With `--json`, argument errors for `inbox`, `search`, `thread`, `show` and
+`attachments` also use this schema on stderr.
 
 | Code | Meaning |
 |---:|---|

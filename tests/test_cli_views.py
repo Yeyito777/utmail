@@ -3,8 +3,9 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -53,6 +54,34 @@ class RecordingMailbox:
 
 
 class CliViewTests(unittest.TestCase):
+    def test_invalid_read_arguments_fail_as_json_before_mailbox_lookup(self):
+        for args in (["inbox", "--since", ""], ["inbox", "--since", "9" * 5000 + "d"],
+                     ["inbox", "--since", "1000000d"], ["search", "word", "--since", "invalid"],
+                     ["search", "  "], ["search", "x" * 501], ["search"], ["thread", "id", "-n", "PRIVATE"],
+                     ["show", "id", "PRIVATE"], ["attachments"]):
+            with self.subTest(command=args[0], length=len(args[-1])):
+                error = io.StringIO()
+                with (
+                    patch.object(sys, "argv", ["utmail", *args, "--json"]),
+                    patch.object(cli, "_mailbox", side_effect=AssertionError("mailbox lookup")),
+                    redirect_stderr(error),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    cli.main()
+                self.assertEqual(raised.exception.code, 2)
+                self.assertNotIn("PRIVATE", error.getvalue())
+                payload = json.loads(error.getvalue())
+                self.assertEqual(payload["schemaVersion"], 1)
+                self.assertEqual(payload["error"]["kind"], "UsageError")
+                self.assertEqual(payload["error"]["exitCode"], 2)
+
+    def test_summary_distinguishes_missing_read_state(self):
+        for flag, expected in ((True, "read"), (False, "unread"), (None, "unknown"), ("false", "unknown")):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                cli._print_rows([{"id": "fixture", "isRead": flag}])
+            self.assertIn(f"[{expected}]", output.getvalue())
+
     def mailbox_patch(self, mailbox):
         return patch.object(cli, "_mailbox", return_value=(object(), mailbox, object()))
 
