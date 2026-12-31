@@ -117,6 +117,7 @@ class AssistantTests(unittest.TestCase):
             {"ok": True, "codes": []},
             {"ok": True, "codes": ["295"], "sentTo": "Sent to Exocortex local (iOS)"},
             {"ok": True, "codes": ["295"], "sentTo": "Sent to Exocortex local (iOS)", "trust": True},
+            {"ok": True, "codes": ["295"], "sentTo": "Sent to Exocortex local (iOS)", "trust": True},
         ])
         helper = self.assistant(runner)
         helper.step(7)
