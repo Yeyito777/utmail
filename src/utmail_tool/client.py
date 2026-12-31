@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 import requests
 
 from .errors import NetworkError, SessionRejectedError
 from .session import OWA_BASE_URL, OwaSession
-
 
 API_PREFIX = "/api/v2.0/"
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -129,6 +129,8 @@ class OwaClient:
                     data.extend(chunk)
                     if len(data) > max_bytes:
                         raise NetworkError("Outlook response exceeded the configured safety limit")
+            except requests.RequestException:
+                raise NetworkError("the Outlook response was interrupted") from None
             finally:
                 response.close()
             if response.status_code >= 400:
@@ -136,6 +138,8 @@ class OwaClient:
                 try:
                     payload = json.loads(data)
                     error = payload.get("error", {}) if isinstance(payload, dict) else {}
+                    if not isinstance(error, dict):
+                        error = {}
                     code = str(error.get("code") or "").strip()
                     message = str(error.get("message") or "").strip()
                     detail = ": ".join(part for part in (code, message) if part)[:300]
@@ -184,7 +188,7 @@ class OwaClient:
                 raise NetworkError("Outlook pagination exceeded the safety limit")
             payload = self.get_json(next_url, params=next_params)
             next_params = None
-            values = payload.get("value", [])
+            values = payload.get("value")
             if not isinstance(values, list):
                 raise NetworkError("Outlook returned an invalid result collection")
             rows.extend(row for row in values if isinstance(row, dict))
