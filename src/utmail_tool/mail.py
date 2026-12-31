@@ -158,8 +158,15 @@ def _threshold(since: timedelta) -> datetime:
         raise UsageError("duration is too large") from None
 
 
-def _clean_url(value: str) -> str:
-    value = html.unescape(value.strip())
+def _clean_url(value: str, *, href: bool) -> str:
+    # html.unescape also consumes semicolonless prefixes like &reg in &region=.
+    value = re.sub(
+        r"&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][a-fA-F0-9]+);",
+        lambda match: html.unescape(match.group()),
+        value.strip(),
+    )
+    if href:
+        return value
     value = value.rstrip(".,;:!?")
     pairs = ((")", "("), ("]", "["), ("}", "{"))
     changed = True
@@ -217,17 +224,22 @@ def _link_context(body: str, start: int, end: int, label: str | None) -> str:
 def extract_links(body: str) -> list[dict[str, Any]]:
     """Extract HTTP(S) links locally, in body order, with exact-URL deduplication."""
     candidates: list[tuple[int, int, int, str, str | None]] = []
+    href_starts: set[int] = set()
     for match in _HREF_RE.finditer(body):
+        raw = match.group("url")
+        href_starts.add(match.end("url") - len(raw.lstrip()))
         label = _plain_text(match.group("label")) or None
-        candidates.append((match.start(), 0, match.end(), match.group("url"), label))
+        candidates.append((match.start(), 0, match.end(), raw, label))
     for match in _URL_RE.finditer(body):
+        if match.start() in href_starts:
+            continue
         candidates.append((match.start(), 1, match.end(), match.group(0), None))
     candidates.sort(key=lambda item: (item[0], item[1]))
 
     links: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for start, _, end, raw_url, label in candidates:
-        original = _clean_url(raw_url)
+    for start, kind, end, raw_url, label in candidates:
+        original = _clean_url(raw_url, href=kind == 0)
         try:
             parsed = urlsplit(original)
         except ValueError:

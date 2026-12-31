@@ -68,6 +68,14 @@ class SearchFilterTests(unittest.TestCase):
 
 
 class LinkExtractionTests(unittest.TestCase):
+    def test_link_view_preserves_plain_query_keys_and_quoted_href_punctuation(self):
+        plain = "https://example.edu/apply?id=4&copy=1&region=ON&notify=yes"
+        href = "https://example.edu/register?campus=1&amp;confirm=yes!"
+        body = f'{plain}. <a href=" {href} ">Register</a>'
+        links = extract_links(body)
+        self.assertEqual([link["url"] for link in links], [plain, href.replace("&amp;", "&")])
+        self.assertEqual(links[1]["text"], "Register")
+
     def test_safelinks_are_decoded_locally_and_destinations_are_deduplicated_in_order(self):
         destination = "https://example.edu/course?a=one+two&b=3"
         safe = (
