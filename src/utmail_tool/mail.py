@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
 from .client import MAX_ITEMS, OwaClient
 from .errors import UsageError
-
 
 SUMMARY_FIELDS = (
     "Id,ConversationId,Subject,From,Sender,ReceivedDateTime,SentDateTime,"
@@ -145,15 +144,15 @@ def _received_at_or_none(value: Any) -> datetime | None:
         if moment.tzinfo is None:
             # Outlook normally returns an offset. Treat an omitted offset as UTC
             # rather than making filtering depend on the host timezone.
-            moment = moment.replace(tzinfo=timezone.utc)
-        return moment.astimezone(timezone.utc)
+            moment = moment.replace(tzinfo=UTC)
+        return moment.astimezone(UTC)
     except (ValueError, OverflowError):
         return None
 
 
 def _threshold(since: timedelta) -> datetime:
     try:
-        return datetime.now(timezone.utc) - since
+        return datetime.now(UTC) - since
     except OverflowError:
         raise UsageError("duration is too large") from None
 
@@ -425,7 +424,11 @@ class Mailbox:
         ]
         # Outlook rejects the ConversationId restriction combined with an
         # order-by clause as InefficientFilter. Sort the bounded result locally.
-        rows.sort(key=lambda row: str(row.get("receivedAt") or row.get("sentAt") or ""))
+        rows.sort(key=lambda row: (
+            _received_at_or_none(row.get("receivedAt"))
+            or _received_at_or_none(row.get("sentAt"))
+            or datetime.min.replace(tzinfo=UTC)
+        ))
         return rows
 
     def attachment_rows(self, message_id: str, *, limit: int = 100) -> list[dict[str, Any]]:

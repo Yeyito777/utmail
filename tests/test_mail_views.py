@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from utmail_tool.errors import UsageError
-from utmail_tool.mail import Mailbox, compact_body, extract_links, parse_duration, prepare_message
+from utmail_tool.mail import (
+    Mailbox,
+    compact_body,
+    extract_links,
+    parse_duration,
+    prepare_message,
+)
 
 
 class CollectionClient:
@@ -37,7 +43,7 @@ def raw_message(identifier, received, *, unread, body="Body", conversation="thre
 
 class SearchFilterTests(unittest.TestCase):
     def test_since_and_unread_are_composable_over_a_bounded_candidate_window(self):
-        recent = datetime.now(timezone.utc) - timedelta(minutes=5)
+        recent = datetime.now(UTC) - timedelta(minutes=5)
         values = [
             raw_message("recent-unread", recent.isoformat(), unread=True),
             raw_message("recent-read", recent.isoformat(), unread=False),
@@ -184,6 +190,17 @@ class CompactBodyTests(unittest.TestCase):
 
 
 class MessageViewIntegrationTests(unittest.TestCase):
+    def test_thread_orders_instants_across_offsets_and_precision(self):
+        messages = [
+            raw_message("third", "2026-08-01T09:00:00.500Z", unread=True),
+            raw_message("second", "2026-08-01T09:00:00Z", unread=True),
+            raw_message("first", "2026-08-01T10:00:00+02:00", unread=True),
+            raw_message("fourth", None, unread=True),
+        ]
+        messages[-1]["SentDateTime"] = "2026-08-01T05:01:00-04:00"
+        rows = Mailbox(CollectionClient(messages)).thread("thread")
+        self.assertEqual([row["id"] for row in rows], ["first", "second", "third", "fourth"])
+
     def test_show_and_thread_apply_views_after_one_read_only_bounded_fetch(self):
         raw = raw_message(
             "m/1",
