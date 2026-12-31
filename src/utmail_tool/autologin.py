@@ -36,6 +36,7 @@ WEBLOGIN_HOST = "idpz.utorauth.utoronto.ca"
 MICROSOFT_HOST = "login.microsoftonline.com"
 DUO_HOST_RE = re.compile(r"^api-[0-9a-f]{8}\.duosecurity\.com$")
 DUO_DEVICE = "Exocortex local"
+TRUST_CLICK_LIMIT = 10
 LOGIN_TIMEOUT_SECONDS = 150.0
 MIN_INTERVAL_SECONDS = 30 * 60
 COMMAND_TIMEOUT_SECONDS = 30.0
@@ -201,7 +202,7 @@ class Assistant:
         self.duo = duo
         self.submitted = False
         self.approved = False
-        self.trusted = False
+        self.trust_clicks = 0
         self.switch_stage = 0
         self.mfa_chosen = False
 
@@ -280,8 +281,10 @@ class Assistant:
             return
         page = self._js(tab_id, DUO_PROBE_JS)
         if self.approved:
-            if page.get("trust") and not self.trusted:
-                self.trusted = True
+            # Duo swallows a click that lands before the page is ready, so keep
+            # clicking while the prompt is still showing.
+            if page.get("trust") and self.trust_clicks < TRUST_CLICK_LIMIT:
+                self.trust_clicks += 1
                 self._action(tab_id, "trust")
             return
         if self.switch_stage == 1:

@@ -131,7 +131,9 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("295", runner.argv_text())
         self.assertTrue(any('"remember"' in s for s in runner.scripts))
         helper.step(7)  # trust prompt after approval: click, but never approve again
-        self.assertTrue(helper.trusted)
+        self.assertEqual(helper.trust_clicks, 1)
+        helper.step(7)  # the click was swallowed and the prompt is still there: click again
+        self.assertEqual(helper.trust_clicks, 2)
         self.assertEqual(sum(1 for a, _s, _e in runner.calls if a[:3] == ["duo", "own-login", "approve"]), 1)
 
     def test_push_sent_elsewhere_switches_to_our_device_before_approving(self) -> None:
