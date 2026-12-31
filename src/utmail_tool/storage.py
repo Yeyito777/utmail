@@ -5,9 +5,10 @@ import json
 import os
 import stat
 import tempfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .errors import UnsafeFileError
 
@@ -37,15 +38,13 @@ def exclusive_lock(path: Path) -> Iterator[None]:
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "r+") as handle:
+            fd = -1  # The file object now owns it. Another thread may reuse it on close.
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             yield
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     finally:
-        # fdopen owns fd on the normal path; close only if construction failed.
-        try:
+        if fd >= 0:
             os.close(fd)
-        except OSError:
-            pass
 
 
 def atomic_write_json(path: Path, value: Any) -> None:
@@ -69,10 +68,7 @@ def atomic_write_json(path: Path, value: Any) -> None:
 
 
 def read_private_json(path: Path) -> Any:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        raise
+    info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
         raise UnsafeFileError("the saved UTmail session is not a regular private file")
     if stat.S_IMODE(info.st_mode) & 0o077:

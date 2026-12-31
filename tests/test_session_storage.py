@@ -6,11 +6,15 @@ import stat
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from unittest.mock import patch
 
 from helpers import token
+
 from utmail_tool.errors import SessionRequiredError
 from utmail_tool.session import OwaSession, delete_session, load_session, save_session
+from utmail_tool.storage import exclusive_lock
 
 
 class SessionStorageTests(unittest.TestCase):
@@ -57,6 +61,31 @@ class SessionStorageTests(unittest.TestCase):
         self.assertEqual(migrated.renewal_mode, "vimbrowser")
         self.assertEqual(migrated.source, "vimbrowser-context")
         self.assertTrue(migrated.public()["automaticRenewal"])
+
+    def test_unlock_does_not_close_a_reused_descriptor(self):
+        # Force the interleaving where another thread opens a file immediately
+        # after the lock's file object closes and gets the same descriptor.
+        fdopen = os.fdopen
+        replacement = None
+
+        @contextmanager
+        def reuse_after_close(fd, *args, **kwargs):
+            nonlocal replacement
+            with fdopen(fd, *args, **kwargs) as handle:
+                yield handle
+            replacement = os.open(os.devnull, os.O_RDONLY)
+            self.assertEqual(replacement, fd)
+
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                with patch("os.fdopen", reuse_after_close), exclusive_lock(Path(directory) / "lock"):
+                    pass
+                self.assertIsNotNone(replacement)
+                os.fstat(replacement)
+            finally:
+                if replacement is not None:
+                    with suppress(OSError):
+                        os.close(replacement)
 
     def test_private_atomic_round_trip_and_logout(self):
         with tempfile.TemporaryDirectory() as directory:
