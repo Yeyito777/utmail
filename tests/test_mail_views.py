@@ -108,6 +108,27 @@ class LinkExtractionTests(unittest.TestCase):
 
 
 class CompactBodyTests(unittest.TestCase):
+    def test_long_notice_keeps_body_and_action_links_before_real_disclaimer(self):
+        notice = (
+            "Dear student,\n"
+            "This email is a reminder that registration closes tomorrow.\n"
+            "This message contains your next steps.\n"
+            "The information contained in this email is also on our website.\n"
+            "Register here: https://example.edu/register\n"
+            + "Review the dates and confirm your choice before Friday.\n" * 6
+        )
+        self.assertEqual(compact_body(notice)[0], notice)
+        for marker in (
+            "This message is intended only for the named recipient.",
+            "This email may contain confidential information.",
+            "The information contained in this email is privileged.",
+        ):
+            with self.subTest(marker=marker):
+                body = notice + marker + "\n" + "Do not distribute.\n" * 25
+                self.assertEqual(compact_body(body)[0], notice.rstrip())
+                view = prepare_message({"body": body}, compact=True, links=True)
+                self.assertEqual([link["url"] for link in view["links"]], ["https://example.edu/register"])
+
     def test_large_recognizable_disclaimer_is_removed_and_reported(self):
         ordinary = "Please review the attached agenda before Tuesday."
         disclaimer = (

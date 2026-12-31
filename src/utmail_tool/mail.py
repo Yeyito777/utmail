@@ -26,9 +26,10 @@ _TAG_RE = re.compile(r"<[^>]*>")
 _SPACE_RE = re.compile(r"\s+")
 _DISCLAIMER_RE = re.compile(
     r"(?im)^[ \t]*(?:confidentiality\s+(?:notice|disclaimer)|privileged and confidential|"
-    r"this (?:e-?mail|email|message|communication)(?: and any attachments)? "
-    r"(?:is|are|may (?:be|contain)|contains|is intended)|"
-    r"the information contained in this (?:e-?mail|email|message))\b"
+    r"(?:the information contained in )?this (?:e-?mail|message|communication)"
+    r"(?: and any attachments)? (?:is|are|may be|may contain|contains) "
+    r"(?:(?:strictly |legally )?(?:confidential|privileged)|"
+    r"intended (?:only|solely|exclusively|for the (?:sole|exclusive) use)))\b"
 )
 _SIGNATURE_DELIMITER_RE = re.compile(r"(?m)^[ \t]*--[ \t]*$")
 _INSTITUTION_RE = re.compile(
